@@ -247,6 +247,18 @@
   </div>
 </div>
 
+<!-- 결과 이미지 시트 -->
+<div class="modal" id="imgModal">
+  <div class="sheet">
+    <div class="shead"><div class="t">결과 이미지</div><button class="x" data-close>✕</button></div>
+    <div class="body" style="text-align:center">
+      <img id="reportImg" style="width:100%;border:1px solid var(--line);border-radius:10px" alt="검사 결과 이미지">
+      <div style="color:var(--sub);font-size:13px;margin:10px 0">이미지를 <b>길게 누르면</b> 사진으로 저장할 수 있습니다</div>
+      <button class="btn primary" id="shareImg" style="width:100%">📤 카톡 등으로 공유하기</button>
+    </div>
+  </div>
+</div>
+
 <!-- 이미지 뷰어 -->
 <div class="viewer" id="viewer">
   <div class="vtop"><b id="vTitle">홍채 확대</b><button class="vclose" id="vClose">✕</button></div>
@@ -464,17 +476,88 @@ function showResult(){
     alert+
     `<table class="res"><tbody>${rows}</tbody></table>`+
     `<div class="res-actions">
+      <button class="btn line sm" id="rImg">🖼 결과 이미지</button>
       <button class="btn line sm" id="rCopy">📋 요약 복사</button>
       <button class="btn line sm" id="rJson">⬇ 데이터(JSON)</button>
       <button class="btn line sm" id="rPrint">🖨 인쇄 / PDF</button>
-      <button class="btn primary sm" id="rSave">💾 이 검사 저장</button>
+      <button class="btn primary sm" id="rSave" style="flex:1 1 100%">💾 이 검사 저장</button>
     </div>`;
   resultModal.classList.add('open');
+  document.getElementById('rImg').onclick=showReportImage;
   document.getElementById('rCopy').onclick=copySummary;
   document.getElementById('rJson').onclick=exportJson;
-  document.getElementById('rPrint').onclick=()=>window.print();
+  document.getElementById('rPrint').onclick=()=>{
+    if(isKakao()){ toast('카톡 브라우저에서는 인쇄가 안 됩니다. 결과 이미지를 이용하세요'); return; }
+    try{ window.print(); }catch(e){ toast('인쇄를 지원하지 않는 브라우저입니다. 결과 이미지를 이용하세요'); }
+  };
   document.getElementById('rSave').onclick=()=>{saveRecord();};
 }
+function isKakao(){ return /KAKAOTALK/i.test(navigator.userAgent); }
+
+/* ===== 결과 이미지 (모바일 저장/공유용) ===== */
+let reportCanvas=null;
+function roundRect(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();}
+function makeReportCanvas(){
+  const W=860,rowH=44,headH=142,footH=56,H=headH+ITEMS.length*rowH+footH;
+  const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');
+  g.fillStyle='#ffffff';g.fillRect(0,0,W,H);
+  g.font='italic 800 32px sans-serif';
+  g.fillStyle='#2ba7ad';g.fillText('ASK',40,56);
+  const askW=g.measureText('ASK').width;
+  g.fillStyle='#1c3e95';g.fillText('eye',40+askW+2,56);
+  g.fillStyle='#8a97a0';g.font='700 15px sans-serif';g.fillText('I R I S   S E L F   C H E C K',42,82);
+  g.fillStyle='#1a2626';g.font='400 20px sans-serif';
+  g.fillText('성명: '+(state.meta.name||'-')+'    검사일: '+state.meta.date+(state.meta.tester?'    검사자: '+state.meta.tester:''),40,120);
+  g.strokeStyle='#dde5e5';g.beginPath();g.moveTo(30,headH-10);g.lineTo(W-30,headH-10);g.stroke();
+  const sevBg={'+++':'#d64545','++':'#e08a2b','+':'#3ba55d','모르겠다':'#8a97a0','해당없음':'#b9c3c3'};
+  ITEMS.forEach((it,i)=>{
+    const y=headH+i*rowH;
+    if(i%2===0){g.fillStyle='#f2f6f6';g.fillRect(30,y,W-60,rowH);}
+    g.fillStyle='#8a97a0';g.font='700 16px sans-serif';g.fillText(String(it.no),44,y+29);
+    g.fillStyle='#1a2626';g.font='700 19px sans-serif';g.fillText(it.name,84,y+29);
+    const fl=(state.flags[it.no]||[]);
+    const val=it.type==='text'?(state.text[it.no]||'').trim():state.answers[it.no];
+    const parts=[];
+    if(val) parts.push({t:val, bg: it.type==='scale'?sevBg[val]:(it.type==='text'?null:'#1c3e95')});
+    fl.forEach(f=>parts.push({t:f,bg:'#c79a3b'}));
+    g.textAlign='right';
+    if(!parts.length){ g.fillStyle='#b9c3c3'; g.font='400 17px sans-serif'; g.fillText('미체크',W-44,y+29); }
+    else{
+      let x=W-44;
+      parts.reverse().forEach(p=>{
+        if(p.bg===null){ g.fillStyle='#1a2626'; g.font='400 17px sans-serif';
+          const t=p.t.length>30?p.t.slice(0,30)+'…':p.t; g.fillText(t,x,y+29); x-=g.measureText(t).width+10; }
+        else{ g.font='700 16px sans-serif'; const tw=g.measureText(p.t).width, pw=tw+22, px=x-pw;
+          g.fillStyle=p.bg; roundRect(g,px,y+8,pw,28,14); g.fill();
+          g.fillStyle='#fff'; g.fillText(p.t,x-11,y+28); x=px-8; }
+      });
+    }
+    g.textAlign='left';
+  });
+  g.fillStyle='#8a97a0';g.font='400 14px sans-serif';
+  g.fillText('정도: +++ 심함 · ++ 중등 · + 경미',40,H-22);
+  g.textAlign='right';g.fillText('ASKeye · 홍채 자가 체크',W-40,H-22);g.textAlign='left';
+  return c;
+}
+function showReportImage(){
+  reportCanvas=makeReportCanvas();
+  document.getElementById('reportImg').src=reportCanvas.toDataURL('image/png');
+  document.getElementById('imgModal').classList.add('open');
+}
+document.getElementById('shareImg').addEventListener('click',async()=>{
+  if(!reportCanvas) return;
+  try{
+    const blob=await new Promise(r=>reportCanvas.toBlob(r,'image/png'));
+    const file=new File([blob],'iris_result_'+state.meta.date+'.png',{type:'image/png'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:'홍채 자가 체크 결과'}); return;
+    }
+    // 공유 미지원 → 다운로드 시도
+    const a=document.createElement('a'); a.href=reportCanvas.toDataURL('image/png');
+    a.download='iris_result_'+state.meta.date+'.png'; document.body.appendChild(a); a.click(); a.remove();
+    toast('이미지를 저장했습니다');
+  }catch(e){ if(e&&e.name!=='AbortError') toast('공유가 안 됩니다. 이미지를 길게 눌러 저장하세요'); }
+});
 function summaryText(){
   const m=state.meta; let s=`[IRIS SELF CHECK]\n성명:${m.name||'-'} / 검사일:${m.date}${m.tester?' / 검사자:'+m.tester:''}\n`;
   ITEMS.forEach(it=>{
@@ -489,11 +572,20 @@ function copySummary(){
   if(navigator.clipboard){ navigator.clipboard.writeText(summaryText()).then(()=>toast('요약을 복사했습니다')).catch(()=>toast('복사가 안 됩니다. 인쇄/PDF를 이용하세요')); }
   else toast('복사가 안 됩니다. 인쇄/PDF를 이용하세요');
 }
-function exportJson(){
-  const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
-  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-  a.download=`iris_${(state.meta.name||'무명').replace(/\s/g,'')}_${state.meta.date}.json`; a.click();
-  toast('JSON 파일을 저장했습니다');
+async function exportJson(){
+  const json=JSON.stringify(state,null,2);
+  const fname=`iris_${(state.meta.name||'무명').replace(/\s/g,'')}_${state.meta.date}.json`;
+  try{
+    const file=new File([json],fname,{type:'application/json'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],title:'홍채 자가 체크 데이터'}); return;
+    }
+  }catch(e){ if(e&&e.name==='AbortError') return; }
+  try{
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+    a.download=fname; document.body.appendChild(a); a.click(); a.remove();
+    toast('JSON 파일을 저장했습니다');
+  }catch(e){ toast('이 브라우저에서는 저장이 안 됩니다. 외부 브라우저로 열어주세요'); }
 }
 
 /* ===== 저장/불러오기 (localStorage) ===== */
@@ -503,9 +595,14 @@ function recs(){ try{return JSON.parse(localStorage.getItem(LS_RECS))||[];}catch
 function setRecs(r){ try{localStorage.setItem(LS_RECS,JSON.stringify(r));}catch(e){toast('저장 공간이 부족합니다');} }
 document.getElementById('btnSave').addEventListener('click',()=>{saveRecord();});
 function saveRecord(){
-  if(!state.meta.name){ if(!confirm('성명이 비어 있습니다. 그래도 저장할까요?')) return; }
   const r=recs(); const rec=JSON.parse(JSON.stringify(state)); rec.id=Date.now(); rec.savedAt=new Date().toLocaleString('ko-KR');
-  r.unshift(rec); setRecs(r); toast('검사를 저장했습니다 ✅');
+  r.unshift(rec);
+  try{ localStorage.setItem(LS_RECS,JSON.stringify(r)); toast((state.meta.name||'무명')+' 검사를 저장했습니다 ✅'); }
+  catch(e){
+    rec.images={}; // 용량 부족 → 사진 빼고 재시도
+    try{ localStorage.setItem(LS_RECS,JSON.stringify(r)); toast('용량이 부족해 사진은 빼고 저장했습니다'); }
+    catch(e2){ toast('저장 공간이 부족합니다. 📁에서 오래된 검사를 삭제해 주세요'); }
+  }
 }
 const savedModal=document.getElementById('savedModal'),savedBody=document.getElementById('savedBody');
 document.getElementById('btnSaved').addEventListener('click',showSaved);
@@ -519,17 +616,29 @@ function showSaved(){
       <div style="display:flex;gap:6px"><button class="si-load" data-id="${rec.id}">불러오기</button><button class="si-del" data-id="${rec.id}">삭제</button></div>`;
     savedBody.appendChild(d);
   });
-  savedBody.querySelectorAll('.si-load').forEach(b=>b.onclick=()=>{
+  savedBody.querySelectorAll('.si-load').forEach(b=>b.onclick=async()=>{
     const rec=recs().find(x=>x.id==b.dataset.id); if(!rec)return;
-    if(!confirm('현재 작성 중인 내용을 이 검사로 바꿀까요?')) return;
+    if(!(await ask('현재 작성 중인 내용을 이 검사로 바꿀까요?'))) return;
     state=rec; save(); fillMeta(); renderItems(); renderThumbs(); savedModal.classList.remove('open'); toast('불러왔습니다');
   });
-  savedBody.querySelectorAll('.si-del').forEach(b=>b.onclick=()=>{
-    if(!confirm('이 검사를 삭제할까요?'))return;
+  savedBody.querySelectorAll('.si-del').forEach(b=>b.onclick=async()=>{
+    if(!(await ask('이 검사를 삭제할까요?')))return;
     setRecs(recs().filter(x=>x.id!=b.dataset.id)); showSaved();
   });
   savedModal.classList.add('open');
 }
+
+/* 자체 확인 창 (웹뷰에서 confirm이 막혀도 동작) */
+function ask(msg){ return new Promise(res=>{
+  const ov=document.createElement('div'); ov.className='modal open'; ov.style.zIndex='95'; ov.style.alignItems='center';
+  ov.innerHTML=`<div style="background:var(--card);border-radius:14px;padding:20px;width:calc(100% - 60px);max-width:300px;margin:auto;text-align:center;box-shadow:var(--shadow)">
+    <div style="font-size:15px;font-weight:700;margin-bottom:16px">${msg}</div>
+    <div style="display:flex;gap:8px"><button class="btn ghost" style="flex:1">취소</button><button class="btn primary" style="flex:1">확인</button></div></div>`;
+  document.body.appendChild(ov);
+  const bs=ov.querySelectorAll('button');
+  bs[0].onclick=()=>{ov.remove();res(false)};
+  bs[1].onclick=()=>{ov.remove();res(true)};
+}); }
 
 /* 모달 닫기 */
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.modal').classList.remove('open'));
@@ -537,6 +646,14 @@ document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if
 
 /* 토스트 */
 let tt; function toast(msg){ const el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show'); clearTimeout(tt); tt=setTimeout(()=>el.classList.remove('show'),1800); }
+
+/* 카톡 내장 브라우저 안내 */
+if(isKakao()){
+  const bn=document.createElement('div');
+  bn.style.cssText='background:#fff5da;color:#6b5200;font-size:13px;padding:9px 14px;text-align:center;line-height:1.4';
+  bn.innerHTML='카카오톡 안에서는 일부 저장 기능이 제한됩니다.<br><a style="font-weight:800;color:#1c3e95" href="kakaotalk://web/openExternal?url='+encodeURIComponent(location.href)+'">👉 외부 브라우저로 열기</a>';
+  document.querySelector('.apphead').after(bn);
+}
 
 /* 초기화 */
 fillMeta(); renderItems(); renderThumbs();
