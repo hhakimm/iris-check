@@ -265,6 +265,7 @@
         ① <b>새 창에서 크게 보기</b>를 누른 뒤<br>
         ② 이미지를 <b>길게 눌러</b> → <b>이미지 저장</b> 선택
       </div>
+      <div id="envInfo" style="color:var(--none);font-size:11px;margin-top:8px"></div>
     </div>
   </div>
 </div>
@@ -503,6 +504,51 @@ function showResult(){
   document.getElementById('rSave').onclick=()=>{saveRecord();};
 }
 function isKakao(){ return /KAKAOTALK/i.test(navigator.userAgent); }
+function isIOS(){ return /iPhone|iPad|iPod/i.test(navigator.userAgent); }
+/* 앱 안에 갇힌 브라우저 감지 — 여기선 다운로드가 막힙니다 */
+function inApp(){
+  const u=navigator.userAgent;
+  if(/KAKAOTALK/i.test(u)) return '카카오톡';
+  if(/NAVER\(inapp|NAVER /i.test(u)) return '네이버 앱';
+  if(/Instagram/i.test(u)) return '인스타그램';
+  if(/FBAN|FBAV/i.test(u)) return '페이스북';
+  if(/Line\//i.test(u)) return '라인';
+  if(/DaumApps/i.test(u)) return '다음 앱';
+  return null;
+}
+/* 외부 브라우저로 탈출 안내 */
+function showEscape(app){
+  const url=location.href;
+  const ios=isIOS();
+  let howto;
+  if(app==='카카오톡'){
+    howto = ios
+      ? '오른쪽 아래 <b>[⋯]</b> → <b>다른 브라우저로 열기</b> (Safari)'
+      : '아래 버튼을 누르거나, 오른쪽 아래 <b>[⋯]</b> → <b>다른 브라우저로 열기</b>';
+  } else {
+    howto = ios ? '오른쪽 위/아래 <b>[⋯]</b> → <b>Safari로 열기</b>' : '오른쪽 위 <b>[⋯]</b> → <b>다른 브라우저로 열기</b>';
+  }
+  const ov=document.createElement('div'); ov.className='modal open'; ov.style.cssText='z-index:96;align-items:center';
+  ov.innerHTML=`<div style="background:var(--card);border-radius:16px;padding:20px;width:calc(100% - 44px);max-width:340px;margin:auto;box-shadow:var(--shadow)">
+    <div style="font-size:17px;font-weight:800;margin-bottom:8px">${app} 안에서는 저장이 막혀 있어요</div>
+    <div style="font-size:14px;color:var(--sub);line-height:1.6;margin-bottom:16px">
+      ${app} 자체 브라우저는 파일 저장을 허용하지 않습니다.<br><b style="color:var(--ink)">크롬·사파리로 열면 저장됩니다.</b><br><br>${howto}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${app==='카카오톡'&&!ios?'<button class="btn primary" id="esc1">🌐 크롬으로 열기</button>':''}
+      <button class="btn line" id="esc2">🔗 주소 복사하기</button>
+      <button class="btn ghost" id="esc3" style="flex:none">닫기</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+  const b1=ov.querySelector('#esc1');
+  if(b1) b1.onclick=()=>{ location.href='kakaotalk://web/openExternal?url='+encodeURIComponent(url); };
+  ov.querySelector('#esc2').onclick=()=>{
+    if(navigator.clipboard) navigator.clipboard.writeText(url).then(()=>toast('주소를 복사했습니다. 크롬에 붙여넣으세요')).catch(()=>toast('복사가 안 됩니다'));
+    else toast('복사가 안 됩니다');
+  };
+  ov.querySelector('#esc3').onclick=()=>ov.remove();
+  ov.addEventListener('click',e=>{ if(e.target===ov) ov.remove(); });
+}
 
 /* ===== 결과 이미지 (모바일 저장/공유용) ===== */
 let reportCanvas=null;
@@ -560,6 +606,10 @@ function imgBusy(on){
 }
 async function showReportImage(){
   document.getElementById('imgModal').classList.add('open');
+  const u=navigator.userAgent;
+  const br = inApp() || (/SamsungBrowser/i.test(u)?'삼성 인터넷':/CriOS|Chrome/i.test(u)?'크롬':/Safari/i.test(u)?'사파리':'기타');
+  document.getElementById('envInfo').textContent='환경: '+br+' · '+(isIOS()?'iPhone':/Android/i.test(u)?'Android':'PC')+
+    ' · 공유'+(navigator.canShare?'○':'✕')+' 저장'+('download' in document.createElement('a')?'○':'✕');
   imgBusy(true);
   await new Promise(r=>setTimeout(r,40));            // 모달을 먼저 그린 뒤 생성
   reportCanvas=makeReportCanvas();
@@ -570,14 +620,25 @@ async function showReportImage(){
   img.onload=()=>imgBusy(false);
   img.src=reportUrl;
 }
-/* 📥 사진 저장 — 다운로드 시도 후 안내 */
-document.getElementById('saveImg').addEventListener('click',()=>{
+/* 📥 사진 저장 */
+document.getElementById('saveImg').addEventListener('click',async()=>{
   if(!reportUrl) return;
-  try{
+  const app=inApp();
+  if(app){ showEscape(app); return; }                 // 앱 내장 브라우저 → 저장 불가, 탈출 안내
+  if(isIOS()){                                        // 아이폰은 공유 시트로 '이미지 저장'
+    try{
+      const file=new File([reportBlob],reportName(),{type:'image/png'});
+      if(navigator.canShare&&navigator.canShare({files:[file]})){
+        await navigator.share({files:[file],title:'홍채 자가 체크 결과'}); return;
+      }
+    }catch(e){ if(e&&e.name==='AbortError') return; }
+    toast('이미지를 길게 눌러 «사진에 추가»를 선택하세요'); return;
+  }
+  try{                                                // 안드로이드·PC는 다운로드
     const a=document.createElement('a'); a.href=reportUrl; a.download=reportName();
     document.body.appendChild(a); a.click(); a.remove();
     toast('사진첩 또는 다운로드 폴더를 확인하세요');
-  }catch(e){ toast('저장이 안 됩니다. 새 창에서 열어 길게 눌러 주세요'); }
+  }catch(e){ toast('저장이 안 됩니다. 이미지를 길게 눌러 주세요'); }
 });
 /* 🔗 새 창에서 크게 보기 — 길게 눌러 저장 가능 */
 document.getElementById('openImg').addEventListener('click',()=>{
@@ -600,7 +661,9 @@ document.getElementById('shareImg').addEventListener('click',async()=>{
   try{
     if(navigator.share){ await navigator.share({title,text:title,url:location.href}); return; }
   }catch(e){ if(e&&e.name==='AbortError') return; }
-  toast('공유가 안 됩니다. 📥 사진 저장 후 카톡에 첨부해 주세요');
+  const app=inApp();
+  if(app) showEscape(app);
+  else toast('공유가 안 됩니다. 📥 사진 저장 후 카톡에 첨부해 주세요');
 });
 function summaryText(){
   const m=state.meta; let s=`[IRIS SELF CHECK]\n성명:${m.name||'-'} / 검사일:${m.date}${m.tester?' / 검사자:'+m.tester:''}\n`;
@@ -691,11 +754,13 @@ document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if
 /* 토스트 */
 let tt; function toast(msg){ const el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show'); clearTimeout(tt); tt=setTimeout(()=>el.classList.remove('show'),1800); }
 
-/* 카톡 내장 브라우저 안내 */
-if(isKakao()){
+/* 앱 내장 브라우저 안내 배너 */
+const _app=inApp();
+if(_app){
   const bn=document.createElement('div');
-  bn.style.cssText='background:#fff5da;color:#6b5200;font-size:13px;padding:9px 14px;text-align:center;line-height:1.4';
-  bn.innerHTML='카카오톡 안에서는 일부 저장 기능이 제한됩니다.<br><a style="font-weight:800;color:#1c3e95" href="kakaotalk://web/openExternal?url='+encodeURIComponent(location.href)+'">👉 외부 브라우저로 열기</a>';
+  bn.style.cssText='background:#fff5da;color:#6b5200;font-size:13.5px;padding:10px 14px;text-align:center;line-height:1.5;cursor:pointer';
+  bn.innerHTML=_app+' 안에서는 <b>사진 저장이 안 됩니다</b><br><b style="color:#1c3e95;text-decoration:underline">👉 크롬·사파리로 여는 방법 보기</b>';
+  bn.onclick=()=>showEscape(_app);
   document.querySelector('.apphead').after(bn);
 }
 
