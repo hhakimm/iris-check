@@ -252,9 +252,19 @@
   <div class="sheet">
     <div class="shead"><div class="t">결과 이미지</div><button class="x" data-close>✕</button></div>
     <div class="body" style="text-align:center">
-      <img id="reportImg" style="width:100%;border:1px solid var(--line);border-radius:10px" alt="검사 결과 이미지">
-      <div style="color:var(--sub);font-size:13px;margin:10px 0">이미지를 <b>길게 누르면</b> 사진으로 저장할 수 있습니다</div>
-      <button class="btn primary" id="shareImg" style="width:100%">📤 카톡 등으로 공유하기</button>
+      <div id="imgBusy" style="padding:60px 0;color:var(--sub);font-size:15px;font-weight:700">이미지를 만드는 중입니다…</div>
+      <img id="reportImg" style="width:100%;border:1px solid var(--line);border-radius:10px;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto" alt="검사 결과 이미지">
+      <div style="color:var(--sub);font-size:13px;margin:10px 0 12px">이미지를 <b>길게 눌러</b> 저장하거나, 아래 버튼을 쓰세요</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn primary" id="saveImg" style="flex:1 1 45%">📥 사진 저장</button>
+        <button class="btn line" id="shareImg" style="flex:1 1 45%">📤 공유</button>
+        <button class="btn line" id="openImg" style="flex:1 1 100%">🔗 새 창에서 크게 보기</button>
+      </div>
+      <div style="color:var(--sub);font-size:12.5px;margin-top:14px;line-height:1.6;text-align:left;background:var(--chipbg);border:1px solid var(--line);border-radius:10px;padding:11px">
+        <b>저장이 안 될 때</b><br>
+        ① <b>새 창에서 크게 보기</b>를 누른 뒤<br>
+        ② 이미지를 <b>길게 눌러</b> → <b>이미지 저장</b> 선택
+      </div>
     </div>
   </div>
 </div>
@@ -539,24 +549,58 @@ function makeReportCanvas(){
   g.textAlign='right';g.fillText('ASKeye · 홍채 자가 체크',W-40,H-22);g.textAlign='left';
   return c;
 }
-function showReportImage(){
-  reportCanvas=makeReportCanvas();
-  document.getElementById('reportImg').src=reportCanvas.toDataURL('image/png');
-  document.getElementById('imgModal').classList.add('open');
+let reportBlob=null, reportUrl=null;
+function reportName(){ return 'iris_'+(state.meta.name||'무명').replace(/\s/g,'')+'_'+state.meta.date+'.png'; }
+function imgBusy(on){
+  document.getElementById('imgBusy').style.display=on?'block':'none';
+  document.getElementById('reportImg').style.display=on?'none':'block';
+  ['saveImg','shareImg','openImg'].forEach(id=>{
+    const b=document.getElementById(id); b.disabled=on; b.style.opacity=on?.45:1;
+  });
 }
-document.getElementById('shareImg').addEventListener('click',async()=>{
-  if(!reportCanvas) return;
+async function showReportImage(){
+  document.getElementById('imgModal').classList.add('open');
+  imgBusy(true);
+  await new Promise(r=>setTimeout(r,40));            // 모달을 먼저 그린 뒤 생성
+  reportCanvas=makeReportCanvas();
+  if(reportUrl){ URL.revokeObjectURL(reportUrl); reportUrl=null; }
+  reportBlob=await new Promise(r=>reportCanvas.toBlob(r,'image/png'));
+  reportUrl=URL.createObjectURL(reportBlob);
+  const img=document.getElementById('reportImg');
+  img.onload=()=>imgBusy(false);
+  img.src=reportUrl;
+}
+/* 📥 사진 저장 — 다운로드 시도 후 안내 */
+document.getElementById('saveImg').addEventListener('click',()=>{
+  if(!reportUrl) return;
   try{
-    const blob=await new Promise(r=>reportCanvas.toBlob(r,'image/png'));
-    const file=new File([blob],'iris_result_'+state.meta.date+'.png',{type:'image/png'});
-    if(navigator.canShare&&navigator.canShare({files:[file]})){
-      await navigator.share({files:[file],title:'홍채 자가 체크 결과'}); return;
+    const a=document.createElement('a'); a.href=reportUrl; a.download=reportName();
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('사진첩 또는 다운로드 폴더를 확인하세요');
+  }catch(e){ toast('저장이 안 됩니다. 새 창에서 열어 길게 눌러 주세요'); }
+});
+/* 🔗 새 창에서 크게 보기 — 길게 눌러 저장 가능 */
+document.getElementById('openImg').addEventListener('click',()=>{
+  if(!reportUrl) return;
+  const w=window.open(reportUrl,'_blank');
+  if(!w) toast('팝업이 차단됐습니다. 이미지를 길게 눌러 저장해 주세요');
+});
+/* 📤 공유 — 파일 공유 → 실패 시 링크 공유 → 실패 시 저장 안내 */
+document.getElementById('shareImg').addEventListener('click',async()=>{
+  if(!reportBlob) return;
+  const title='홍채 자가 체크 결과';
+  try{
+    const file=new File([reportBlob],reportName(),{type:'image/png'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})&&navigator.share){
+      await navigator.share({files:[file],title}); return;
     }
-    // 공유 미지원 → 다운로드 시도
-    const a=document.createElement('a'); a.href=reportCanvas.toDataURL('image/png');
-    a.download='iris_result_'+state.meta.date+'.png'; document.body.appendChild(a); a.click(); a.remove();
-    toast('이미지를 저장했습니다');
-  }catch(e){ if(e&&e.name!=='AbortError') toast('공유가 안 됩니다. 이미지를 길게 눌러 저장하세요'); }
+  }catch(e){
+    if(e&&e.name==='AbortError') return;          // 사용자가 취소
+  }
+  try{
+    if(navigator.share){ await navigator.share({title,text:title,url:location.href}); return; }
+  }catch(e){ if(e&&e.name==='AbortError') return; }
+  toast('공유가 안 됩니다. 📥 사진 저장 후 카톡에 첨부해 주세요');
 });
 function summaryText(){
   const m=state.meta; let s=`[IRIS SELF CHECK]\n성명:${m.name||'-'} / 검사일:${m.date}${m.tester?' / 검사자:'+m.tester:''}\n`;
